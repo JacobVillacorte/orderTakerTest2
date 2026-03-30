@@ -6,7 +6,6 @@ File4=forgotPass.bal
 File5=loginTest1.db
 File6=main.bal
 File7=OrderTakerDashboard.bal
-File8=userorders.bal
 FileGroup1=Default Group
 FileGroup2=Default Group
 FileGroup3=Default Group
@@ -14,27 +13,23 @@ FileGroup4=Default Group
 FileGroup5=Default Group
 FileGroup6=Default Group
 FileGroup7=Default Group
-FileGroup8=Default Group
 Group=Default Group
 Library1=core
 Library2=json
 Library3=okhttputils2
-Library4=reflection
+Library4=phone
 Library5=sql
 Library6=xcustomlistview
 Library7=xui
-Library8=phone
 ManifestCode='This code will be applied to the manifest file during compilation.~\n~'You do not need to modify it in most cases.~\n~'See this link for for more information: https://www.b4x.com/forum/showthread.php?p=78136~\n~AddManifestText(~\n~<uses-sdk android:minSdkVersion="21" android:targetSdkVersion="35"/>~\n~<supports-screens android:largeScreens="true" ~\n~    android:normalScreens="true" ~\n~    android:smallScreens="true" ~\n~    android:anyDensity="true"/>)~\n~SetApplicationAttribute(android:icon, "@drawable/icon")~\n~SetApplicationAttribute(android:label, "$LABEL$")~\n~CreateResourceFromFile(Macro, Themes.LightTheme)~\n~SetApplicationAttribute(android:usesCleartextTraffic, "true")~\n~AddPermission(android.permission.INTERNET)~\n~AddPermission(android.permission.ACCESS_NETWORK_STATE)~\n~'End of default text.~\n~
 Module1=addOrderActivity
-Module2=Controls
-Module3=customerSelection
-Module4=forgotPass
-Module5=OrderTakerDashboard
-Module6=Starter
-Module7=userOrders
-NumberOfFiles=8
-NumberOfLibraries=8
-NumberOfModules=7
+Module2=customerSelection
+Module3=forgotPass
+Module4=OrderTakerDashboard
+Module5=Starter
+NumberOfFiles=7
+NumberOfLibraries=7
+NumberOfModules=5
 Version=13.4
 @EndOfDesignText@
 #Region  Project Attributes 
@@ -74,6 +69,7 @@ Sub Process_Globals
 	Public SELECTED_CUSTOMER_NAME As String = ""
 	Public SELECTED_CUSTOMER_OWNER As String = ""
 	Public SELECTED_CUSTOMER_ADDRESS As String = ""
+	Public COPY_ORDER_SOURCE_ID As Int = 0
 
 	' API base URL (important: base path only, not specific endpoint)
 	Public API_URL As String = "http://192.168.8.225/ordertaker_api/"
@@ -202,7 +198,6 @@ Private Sub bttnLogin_Click
 		If TryOfflineLogin(username, password) Then
 			ToastMessageShow("Offline login mode.", False)
 			StartActivity(OrderTakerDashboard)
-			Controls.SetAnimation("slide_left_in", "slide_left_out")
 			Activity.Finish
 		Else
 			ToastMessageShow("Cannot reach server and no offline login found.", True)
@@ -270,7 +265,6 @@ Private Sub bttnLogin_Click
 
 		ToastMessageShow("Login Successful!", False)
 		StartActivity(OrderTakerDashboard)
-		Controls.SetAnimation("slide_left_in", "slide_left_out")
 		Activity.Finish
 
 	Catch
@@ -338,5 +332,4 @@ End Sub
 ' Triggered when user taps "Forgot Password"
 Private Sub lblforgot_Click
 	StartActivity(forgotPass)
-	Controls.SetAnimation("slide_up_in", "slide_up_out")
 End Sub

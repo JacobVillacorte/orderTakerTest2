@@ -6,7 +6,7 @@ Version=13.4
 @EndOfDesignText@
 #Region  Activity Attributes 
 	#FullScreen: False
-	#IncludeTitle: True
+	#IncludeTitle: False
 #End Region
 
 Sub Process_Globals
@@ -30,7 +30,7 @@ Sub Globals
 	Private pnlCustomerSelection As Panel
 	Private pnlDim As Panel
 	Private etSearchCustomers As EditText
-	Private bttnGoBackToDashboard As Button
+	Private lblExitCustomerSelection As Label
 
 	' Debounce timer for search
 
@@ -43,11 +43,8 @@ Sub Globals
 	Private pendingSelectedCustomerOwner As String
 	Private pendingSelectedCustomerAddress As String
 
-	' Confirmed selection (highlighted in CLV) - user must press the global Confirm to proceed
+	' Confirmed selection (highlighted in CLV)
 	Private confirmedSelectedCustomerID As Int
-
-	' Bottom Confirm button from Designer (disabled until a customer is chosen)
-	Private bttnConfirm As Button
 End Sub
 
 Sub Activity_Create(FirstTime As Boolean)
@@ -64,22 +61,10 @@ Sub Activity_Create(FirstTime As Boolean)
 	' Setup debounce timer
 	tmrSearch.Initialize("tmrSearch", 250)
 
-	' Wire designer bottom Confirm button (disabled until a customer is chosen)
-	If bttnConfirm.IsInitialized Then
-		bttnConfirm.Enabled = False
-		bttnConfirm.Color = Colors.ARGB(80, 200, 200, 200)
-	End If
-
 	pendingSelectedCustomerID = 0
 	pendingSelectedCustomerCode = Main.SELECTED_CUSTOMER_CODE
 	Main.SELECTED_CUSTOMER_CODE = ""
-	confirmedSelectedCustomerID = Main.SELECTED_CUSTOMER_ID
-	If confirmedSelectedCustomerID <> 0 Then
-		If bttnConfirm.IsInitialized Then
-			bttnConfirm.Enabled = True
-			bttnConfirm.Color = Colors.Blue
-		End If
-	End If
+	confirmedSelectedCustomerID = 0
 
 End Sub
 
@@ -243,33 +228,6 @@ Private Sub bttnConfirmChoose_Click
 
 	confirmedSelectedCustomerID = pendingSelectedCustomerID
 	Main.SELECTED_CUSTOMER_CODE = pendingSelectedCustomerCode
-	' update the cached confirmed fields
-	Main.SELECTED_CUSTOMER_ID = 0 ' do not set main yet; only set when user presses final Confirm
-
-	pnlConfirmCustomer.Visible = False
-	If pnlDim.IsInitialized Then
-		pnlDim.Visible = False
-		pnlDim.Enabled = False
-		pnlDim.SendToBack
-	End If
-
-	' enable the designer bottom Confirm button
-	If bttnConfirm.IsInitialized Then
-		bttnConfirm.Enabled = True
-		bttnConfirm.Color = Colors.Blue
-	End If
-
-	' refresh CLV so the chosen row is highlighted
-	DoSearch(lastSearchText)
-End Sub
-
-' Popup Proceed — immediate proceed (compatibility with designer's proceed button)
-Private Sub bttnConfirmProceed_Click
-	' Panel's Proceed acts as the "Yes/Choose" action: mark selection and enable bottom Confirm
-	If pendingSelectedCustomerID = 0 Then Return
-
-	confirmedSelectedCustomerID = pendingSelectedCustomerID
-	Main.SELECTED_CUSTOMER_CODE = pendingSelectedCustomerCode
 	Main.SELECTED_CUSTOMER_ID = 0
 
 	pnlConfirmCustomer.Visible = False
@@ -279,42 +237,31 @@ Private Sub bttnConfirmProceed_Click
 		pnlDim.SendToBack
 	End If
 
-	If bttnConfirm.IsInitialized Then
-		bttnConfirm.Enabled = True
-		bttnConfirm.Color = Colors.Blue
-	End If
-
 	DoSearch(lastSearchText)
 End Sub
 
-' Global Confirm button — final step: set Main globals and go to addOrderActivity
-Private Sub bttnConfirm_Click
-	If confirmedSelectedCustomerID = 0 Then
-		ToastMessageShow("No customer selected.", True)
-		Return
-	End If
+' Popup Proceed — save selected customer and continue to add order
+Private Sub bttnConfirmProceed_Click
+	If pendingSelectedCustomerID = 0 Then Return
 
-	' retrieve details for the confirmed customer (safety)
-	Dim rs As ResultSet = Main.SQLProducts.ExecQuery2("SELECT * FROM mst_customers WHERE customer_id = ?", Array As String(confirmedSelectedCustomerID))
-	If rs.RowCount = 0 Then
-		rs.Close
-		ToastMessageShow("Selected customer no longer available.", True)
-		Return
-	End If
-	rs.Position = 0
+	Main.SELECTED_CUSTOMER_ID = pendingSelectedCustomerID
+	Main.SELECTED_CUSTOMER_CODE = pendingSelectedCustomerCode
+	Main.SELECTED_CUSTOMER_NAME = pendingSelectedCustomerName
+	Main.SELECTED_CUSTOMER_OWNER = pendingSelectedCustomerOwner
+	Main.SELECTED_CUSTOMER_ADDRESS = pendingSelectedCustomerAddress
+	confirmedSelectedCustomerID = pendingSelectedCustomerID
 
-	Main.SELECTED_CUSTOMER_ID = rs.GetInt("customer_id")
-	Main.SELECTED_CUSTOMER_CODE = rs.GetString("customer_code")
-	Main.SELECTED_CUSTOMER_NAME = rs.GetString("customer_name")
-	Main.SELECTED_CUSTOMER_OWNER = rs.GetString("business_owner")
-	Main.SELECTED_CUSTOMER_ADDRESS = rs.GetString("address")
-	rs.Close
+	pnlConfirmCustomer.Visible = False
+	If pnlDim.IsInitialized Then
+		pnlDim.Visible = False
+		pnlDim.Enabled = False
+		pnlDim.SendToBack
+	End If
 
 	StartActivity(addOrderActivity)
 	Activity.Finish
 End Sub
 
-Private Sub bttnGoBackToDashboard_Click
-	' Return to dashboard (caller will still be on stack if needed)
+Private Sub lblExitCustomerSelection_Click
 	Activity.Finish
 End Sub

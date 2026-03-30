@@ -38,5 +38,4 @@ End Sub
 
 Private Sub bttn1_Click
 	StartActivity(Main)
-	Controls.SetAnimation("slide_down_in", "slide_down_out")
 End Sub

@@ -84,8 +84,7 @@ Sub Activity_Create(FirstTime As Boolean)
 	SelectedItems.Initialize
 	SelectedIndices.Initialize
 
-	bttnPurchaseNow.Enabled = True
-	bttnPurchaseNow.Color = Colors.ARGB(120, 200, 200, 200)
+	ApplyPendingCopyOrder
 
 	pnlPurchaseStatus.Visible = False
 	rbPaidReceived.Checked = True
@@ -99,6 +98,60 @@ Sub Activity_Create(FirstTime As Boolean)
 End Sub
 
 Sub Activity_Resume
+	ApplyPendingCopyOrder
+End Sub
+
+Private Sub ApplyPendingCopyOrder
+	If Main.COPY_ORDER_SOURCE_ID <= 0 Then
+		If CartItems.Size > 0 Then
+			bttnPurchaseNow.Enabled = True
+			bttnPurchaseNow.Color = Colors.Blue
+		Else
+			bttnPurchaseNow.Enabled = False
+			bttnPurchaseNow.Color = Colors.ARGB(80, 200, 200, 200)
+		End If
+		Return
+	End If
+
+	If CartItems.IsInitialized Then CartItems.Clear
+	LoadCopiedOrderIntoCart(Main.COPY_ORDER_SOURCE_ID)
+	Main.COPY_ORDER_SOURCE_ID = 0
+
+	If CartItems.Size > 0 Then
+		bttnPurchaseNow.Enabled = True
+		bttnPurchaseNow.Color = Colors.Blue
+	Else
+		bttnPurchaseNow.Enabled = False
+		bttnPurchaseNow.Color = Colors.ARGB(80, 200, 200, 200)
+	End If
+End Sub
+
+Private Sub LoadCopiedOrderIntoCart(sourceOrderID As Int)
+	Try
+		Dim rsItems As ResultSet = Main.SQLProducts.ExecQuery2( _
+			"SELECT oi.product_id, oi.quantity, oi.price, i.item_name " & _
+			"FROM order_items oi " & _
+			"LEFT JOIN items i ON oi.product_id = i.item_id " & _
+			"WHERE oi.order_id = ? ORDER BY oi.order_item_id", _
+			Array As String(sourceOrderID))
+
+		Do While rsItems.NextRow
+			Dim cartItem As Map
+			cartItem.Initialize
+			cartItem.Put("product_id", rsItems.GetInt("product_id"))
+			Dim itemName As String = rsItems.GetString("item_name")
+			If itemName = Null Or itemName = "" Then itemName = "Item #" & rsItems.GetInt("product_id")
+			cartItem.Put("item_name", itemName)
+			cartItem.Put("unit_price", rsItems.GetDouble("price"))
+			cartItem.Put("quantity", rsItems.GetInt("quantity"))
+			CartItems.Add(cartItem)
+		Loop
+		rsItems.Close
+
+		RefreshCartDisplay
+	Catch
+		Log("LoadCopiedOrderIntoCart error: " & LastException.Message)
+	End Try
 End Sub
 
 Sub Activity_Pause(UserClosed As Boolean)
@@ -178,7 +231,6 @@ Private Sub bttnPurchaseNow_Click
 	rbPaidBooked.Checked = False
 	rbNotPaidBooked.Checked = False
 End Sub
-
 
 Private Sub HidePurchaseStatusPopup
 	pnlPurchaseStatus.Visible = False

@@ -44,9 +44,30 @@ Sub Globals
 	Private clvContentOrders As CustomListView
 	Private etContentSearchOrder As EditText
 	Private bttnAddOrder As Button
+	Private pnlContentOrdersPagination As Panel
+	Private lblOrdersPage As Label
+	Private bttnOrdersPrev As Button
+	Private bttnOrdersNext As Button
+	Private currentOrdersPage As Int = 1
+	Private totalOrdersPages As Int = 1
+	Private Const ORDERS_PAGE_SIZE As Int = 10
 
 	' Inventory tab
 	Private svInventory As ScrollView
+
+	' History tab
+	Private clvContentHistory As CustomListView
+	Private pnlContentHistoryPagination As Panel
+	Private lblHistoryPage As Label
+	Private bttnHistoryPrev As Button
+	Private bttnHistoryNext As Button
+	Private currentHistoryPage As Int = 1
+	Private totalHistoryPages As Int = 1
+	Private Const HISTORY_PAGE_SIZE As Int = 10
+	Private lblHistoryTotalOrderSync As Label
+	Private lblHistoryTotalAmountSynced As Label
+	Private lblHistoryTotalItemsSynced As Label
+
 	' Track active HTTP jobs so we can release/cancel them on pause
 	Private currentFetchJob As HttpJob
 	Private currentCustomerJob As HttpJob
@@ -57,6 +78,7 @@ Sub Globals
 	Private lblTodaySales As Label
 	Private lblTodaysOrders As Label
 	Private bttnSyncOrdersNow As Button
+	
 End Sub
 
 Sub Activity_Create(FirstTime As Boolean)
@@ -69,12 +91,15 @@ Sub Activity_Create(FirstTime As Boolean)
 	lblLoggedInUser.Text = "Welcome, " & displayName
 
 	SetupOrdersDatabaseTables
+	SetupOrdersPagination
+	SetupHistoryPagination
 	ShowPanel(pnlContentDash)
 	UpdateDashboardStatusLabels
 End Sub
 
 Sub Activity_Resume
 	LoadOrdersIntoList
+	UpdateDashboardStatusLabels
 End Sub
 
 Sub Activity_Pause(UserClosed As Boolean)
@@ -237,6 +262,8 @@ Private Sub pnlOrders_Click
 	ShowPanel(pnlContentOrders)
 	bttnAddOrder.Visible = True
 	bttnAddOrder.BringToFront
+	If pnlContentOrdersPagination.IsInitialized Then pnlContentOrdersPagination.Visible = True
+	LoadOrdersIntoList
 End Sub
 
 Private Sub pnlInventory_Click
@@ -246,6 +273,9 @@ End Sub
 
 Private Sub pnlHistory_Click
 	ShowPanel(pnlContentHistory)
+	If pnlContentHistoryPagination.IsInitialized Then pnlContentHistoryPagination.Visible = True
+	LoadHistoryIntoCustomListView
+	If pnlContentOrdersPagination.IsInitialized Then pnlContentOrdersPagination.Visible = False
 End Sub
 
 Private Sub lbllogout_Click
@@ -268,30 +298,92 @@ End Sub
 ' ORDERS TAB
 ' ======================
 
+Private Sub SetupOrdersPagination
+	If pnlContentOrdersPagination.IsInitialized = False Then Return
+
+	pnlContentOrdersPagination.RemoveAllViews
+	pnlContentOrdersPagination.Visible = True
+
+	Dim barHeight As Int = pnlContentOrdersPagination.Height
+	If barHeight <= 0 Then barHeight = 48dip
+
+	bttnOrdersPrev.Initialize("bttnOrdersPrev")
+	bttnOrdersPrev.Text = "Prev"
+	bttnOrdersPrev.Enabled = False
+	pnlContentOrdersPagination.AddView(bttnOrdersPrev, 8dip, 6dip, 64dip, barHeight - 12dip)
+
+	lblOrdersPage.Initialize("")
+	lblOrdersPage.Text = "1 / 1"
+	lblOrdersPage.TextColor = Colors.Gray
+	lblOrdersPage.TextSize = 14
+	lblOrdersPage.Gravity = Gravity.CENTER
+	pnlContentOrdersPagination.AddView(lblOrdersPage, 76dip, 6dip, pnlContentOrdersPagination.Width - 152dip, barHeight - 12dip)
+
+	bttnOrdersNext.Initialize("bttnOrdersNext")
+	bttnOrdersNext.Text = "Next"
+	bttnOrdersNext.Enabled = False
+	pnlContentOrdersPagination.AddView(bttnOrdersNext, pnlContentOrdersPagination.Width - 72dip, 6dip, 64dip, barHeight - 12dip)
+End Sub
+
+Private Sub RefreshOrdersPaginationBar
+	If lblOrdersPage.IsInitialized = False Then Return
+
+	If totalOrdersPages < 1 Then totalOrdersPages = 1
+	If currentOrdersPage < 1 Then currentOrdersPage = 1
+	If currentOrdersPage > totalOrdersPages Then currentOrdersPage = totalOrdersPages
+
+	lblOrdersPage.Text = currentOrdersPage & " / " & totalOrdersPages
+	bttnOrdersPrev.Enabled = currentOrdersPage > 1
+	bttnOrdersNext.Enabled = currentOrdersPage < totalOrdersPages
+End Sub
+
+Private Sub GetOrdersWhereClause(searchText As String) As String
+	Dim sql As String = "FROM orders WHERE vendor_id = ? AND user_id = ? "
+	If searchText <> "" Then
+		sql = sql & "AND LOWER('order #' || CAST(order_id AS TEXT)) LIKE ? "
+	End If
+	Return sql
+End Sub
+
+Private Sub GetOrdersArgs(searchText As String, includePaging As Boolean) As String()
+	If searchText = "" And includePaging = False Then
+		Return Array As String(Main.VENDOR_ID, Main.LoggedInUserID)
+	Else If searchText <> "" And includePaging = False Then
+		Return Array As String(Main.VENDOR_ID, Main.LoggedInUserID, "%" & searchText & "%")
+	Else If searchText = "" And includePaging = True Then
+		Return Array As String(Main.VENDOR_ID, Main.LoggedInUserID, ORDERS_PAGE_SIZE, (currentOrdersPage - 1) * ORDERS_PAGE_SIZE)
+	Else
+		Return Array As String(Main.VENDOR_ID, Main.LoggedInUserID, "%" & searchText & "%", ORDERS_PAGE_SIZE, (currentOrdersPage - 1) * ORDERS_PAGE_SIZE)
+	End If
+End Sub
+
+Private Sub GetOrdersCount(searchText As String) As Int
+	Dim sql As String = "SELECT COUNT(*) AS total " & GetOrdersWhereClause(searchText)
+	Dim args() As String = GetOrdersArgs(searchText, False)
+	Dim rs As ResultSet = Main.SQLProducts.ExecQuery2(sql, args)
+	Dim total As Int = 0
+	If rs.NextRow Then total = rs.GetInt("total")
+	rs.Close
+	Return total
+End Sub
+
 Private Sub LoadOrdersIntoList
 	clvContentOrders.Clear
 
-	Dim searchText As String = etContentSearchOrder.Text.Trim.ToLowerCase ' new
-	Dim rs As ResultSet
+	Dim searchText As String = etContentSearchOrder.Text.Trim.ToLowerCase
+	Dim totalOrders As Int = GetOrdersCount(searchText)
+	totalOrdersPages = Ceil(totalOrders / ORDERS_PAGE_SIZE)
+	If totalOrdersPages < 1 Then totalOrdersPages = 1
+	If currentOrdersPage > totalOrdersPages Then currentOrdersPage = totalOrdersPages
+	If currentOrdersPage < 1 Then currentOrdersPage = 1
 
-	If searchText = "" Then ' new
-		rs = Main.SQLProducts.ExecQuery2( _
-	        "SELECT * FROM orders " & _
-	        "WHERE vendor_id = ? AND user_id = ? " & _
-	        "ORDER BY order_id DESC", _
-	        Array As String(Main.VENDOR_ID, Main.LoggedInUserID))
-	Else
-		Dim likeValue As String = "%" & searchText & "%" ' new
+	Dim sql As String = "SELECT * " & GetOrdersWhereClause(searchText) & "ORDER BY order_id DESC LIMIT ? OFFSET ?"
+	Dim args() As String = GetOrdersArgs(searchText, True)
+	Dim rs As ResultSet = Main.SQLProducts.ExecQuery2(sql, args)
 
-		rs = Main.SQLProducts.ExecQuery2( _
-	        "SELECT * FROM orders " & _
-	        "WHERE vendor_id = ? AND user_id = ? " & _
-	        "AND LOWER('order #' || CAST(order_id AS TEXT)) LIKE ? " & _
-	        "ORDER BY order_id DESC", _
-	        Array As String(Main.VENDOR_ID, Main.LoggedInUserID, likeValue))
-	End If
+	RefreshOrdersPaginationBar
 
-	If rs.RowCount = 0 Then ' new
+	If rs.RowCount = 0 Then
 		Dim pnlEmpty As Panel ' new
 		pnlEmpty.Initialize("") ' new
 		pnlEmpty.Color = Colors.Transparent ' new
@@ -307,14 +399,14 @@ Private Sub LoadOrdersIntoList
 		pnlEmpty.AddView(lblEmpty, 0, 15dip, clvContentOrders.AsView.Width, 30dip) ' new
 		clvContentOrders.Add(pnlEmpty, 0) ' new
 
-		rs.Close ' new
-		Return ' new
+		rs.Close
+		Return
 	End If
 
 	Do While rs.NextRow
 		Dim pnl As Panel
 		pnl.Initialize("")
-		pnl.SetLayout(0, 0, clvContentOrders.AsView.Width, 80dip)
+		pnl.SetLayout(0, 0, clvContentOrders.AsView.Width, 96dip)
 		pnl.Color = Colors.White ' new
 
 		Dim lblOrderID As Label
@@ -322,23 +414,45 @@ Private Sub LoadOrdersIntoList
 		lblOrderID.Text = "Order #" & rs.GetInt("order_id")
 		lblOrderID.TextSize = 16
 		lblOrderID.Typeface = Typeface.DEFAULT_BOLD ' new
-		lblOrderID.SetLayout(10dip, 5dip, 60%x, 25dip) ' new
+		lblOrderID.SetLayout(10dip, 6dip, 45%x, 24dip) ' new
+
+		Dim lblSync As Label
+		lblSync.Initialize("")
+		lblSync.Text = GetOrderSyncStatusLabel(rs.GetString("sync_status"))
+		lblSync.TextSize = 11
+		lblSync.TextColor = GetOrderSyncStatusColor(rs.GetString("sync_status"))
+		lblSync.Gravity = Gravity.LEFT
+		lblSync.Color = Colors.Transparent
+		lblSync.SetLayout(10dip, 58dip, 120dip, 16dip)
 
 		Dim lblTotal As Label
 		lblTotal.Initialize("")
 		lblTotal.Text = "Total: ₱" & NumberFormat2(rs.GetDouble("total_amount"), 1, 2, 2, False) ' new
-		lblTotal.SetLayout(10dip, 30dip, 50%x, 25dip)
+		lblTotal.SetLayout(10dip, 36dip, 55%x, 25dip)
 
-		Dim lblSync As Label ' new
-		lblSync.Initialize("") ' new
-		lblSync.Text = rs.GetString("sync_status") ' new
-		lblSync.TextColor = Colors.Gray ' new
-		lblSync.Gravity = Gravity.RIGHT ' new
-		lblSync.SetLayout(60%x, 30dip, 35%x, 25dip) ' new
+		Dim bttnCopyOrder As Button
+		bttnCopyOrder.Initialize("bttnCopyOrder")
+		bttnCopyOrder.Text = "Copy"
+		bttnCopyOrder.Tag = rs.GetInt("order_id")
+		bttnCopyOrder.TextSize = 11
+		bttnCopyOrder.TextColor = Colors.White
+		bttnCopyOrder.Gravity = Gravity.CENTER
+		bttnCopyOrder.Color = Colors.RGB(33, 150, 243)
+
+		Dim bttnDeleteOrder As Button
+		bttnDeleteOrder.Initialize("bttnDeleteOrder")
+		bttnDeleteOrder.Text = "Del"
+		bttnDeleteOrder.Tag = rs.GetInt("order_id")
+		bttnDeleteOrder.TextSize = 11
+		bttnDeleteOrder.TextColor = Colors.White
+		bttnDeleteOrder.Gravity = Gravity.CENTER
+		bttnDeleteOrder.Color = Colors.RGB(244, 67, 54)
 
 		pnl.AddView(lblOrderID, lblOrderID.Left, lblOrderID.Top, lblOrderID.Width, lblOrderID.Height)
+		pnl.AddView(lblSync, lblSync.Left, lblSync.Top, lblSync.Width, lblSync.Height)
 		pnl.AddView(lblTotal, lblTotal.Left, lblTotal.Top, lblTotal.Width, lblTotal.Height)
-		pnl.AddView(lblSync, lblSync.Left, lblSync.Top, lblSync.Width, lblSync.Height) ' new
+		pnl.AddView(bttnCopyOrder, pnl.Width - 128dip, 16dip, 62dip, 35dip)
+		pnl.AddView(bttnDeleteOrder, pnl.Width - 62dip, 16dip, 60dip, 35dip)
 
 		clvContentOrders.Add(pnl, rs.GetInt("order_id"))
 	Loop
@@ -352,6 +466,74 @@ Private Sub clvContentOrders_ItemClick(Index As Int, Value As Object)
 End Sub
 
 Private Sub clvContentOrders_ItemLongClick(Index As Int, Value As Object)
+End Sub
+
+Private Sub bttnCopyOrder_Click
+	Dim btn As Button = Sender
+	Dim sourceOrderID As Int = btn.Tag
+	If sourceOrderID <= 0 Then Return
+	CopyOrder(sourceOrderID)
+End Sub
+
+Private Sub bttnDeleteOrder_Click
+	Dim btn As Button = Sender
+	Dim sourceOrderID As Int = btn.Tag
+	If sourceOrderID <= 0 Then Return
+	DeleteOrder(sourceOrderID)
+End Sub
+
+Private Sub bttnOrdersPrev_Click
+	If currentOrdersPage <= 1 Then Return
+	currentOrdersPage = currentOrdersPage - 1
+	LoadOrdersIntoList
+End Sub
+
+Private Sub bttnOrdersNext_Click
+	If currentOrdersPage >= totalOrdersPages Then Return
+	currentOrdersPage = currentOrdersPage + 1
+	LoadOrdersIntoList
+End Sub
+
+Private Sub CopyOrder(sourceOrderID As Int)
+	Try
+		Dim rsOrder As ResultSet = Main.SQLProducts.ExecQuery2( _
+			"SELECT * FROM orders WHERE order_id = ?", _
+			Array As String(sourceOrderID))
+		If rsOrder.RowCount = 0 Then
+			rsOrder.Close
+			ToastMessageShow("Order not found.", False)
+			Return
+		End If
+		rsOrder.Position = 0
+		Main.SELECTED_CUSTOMER_ID = rsOrder.GetInt("customer_id")
+		Main.SELECTED_CUSTOMER_CODE = rsOrder.GetString("customer_code")
+		Main.SELECTED_CUSTOMER_NAME = rsOrder.GetString("customer_name")
+		Main.SELECTED_CUSTOMER_OWNER = rsOrder.GetString("customer_owner")
+		Main.SELECTED_CUSTOMER_ADDRESS = rsOrder.GetString("customer_address")
+		Main.COPY_ORDER_SOURCE_ID = sourceOrderID
+		rsOrder.Close
+
+		StartActivity(addOrderActivity)
+	Catch
+		Log("CopyOrder error: " & LastException.Message)
+		ToastMessageShow("Could not copy order.", True)
+	End Try
+End Sub
+
+Private Sub DeleteOrder(orderID As Int)
+	Msgbox2Async("Delete Order #" & orderID & "?", "Confirm Delete", "Delete", "Cancel", "", Null, False)
+	Wait For Msgbox_Result (Result As Int)
+	If Result <> DialogResponse.POSITIVE Then Return
+
+	Try
+		Main.SQLProducts.ExecNonQuery2("DELETE FROM order_items WHERE order_id = ?", Array As Object(orderID))
+		Main.SQLProducts.ExecNonQuery2("DELETE FROM orders WHERE order_id = ?", Array As Object(orderID))
+		ToastMessageShow("Order deleted.", False)
+		LoadOrdersIntoList
+	Catch
+		Log("DeleteOrder error: " & LastException.Message)
+		ToastMessageShow("Could not delete order.", True)
+	End Try
 End Sub
 
 Private Sub ShowOrderDetails(orderID As Int)
@@ -671,6 +853,206 @@ Private Sub bttnSyncOrdersNow_Click
 	SyncNextPendingOrder
 End Sub
 
+Private Sub LoadHistoryIntoCustomListView
+	If clvContentHistory.IsInitialized = False Then Return
+	If Main.SQLProducts.IsInitialized = False Then
+		ToastMessageShow("Local database is not ready.", True)
+		Return
+	End If
+
+	clvContentHistory.Clear
+	If pnlContentHistoryPagination.IsInitialized Then pnlContentHistoryPagination.Visible = True
+
+	Dim totalHistoryOrders As Int = GetHistoryCount
+	totalHistoryPages = Ceil(totalHistoryOrders / HISTORY_PAGE_SIZE)
+	If totalHistoryPages < 1 Then totalHistoryPages = 1
+	If currentHistoryPage < 1 Then currentHistoryPage = 1
+	If currentHistoryPage > totalHistoryPages Then currentHistoryPage = totalHistoryPages
+
+	Dim sql As String = "SELECT * FROM orders WHERE vendor_id = ? AND user_id = ? AND IFNULL(sync_status, '') = 'Synced' ORDER BY date_created DESC LIMIT ? OFFSET ?"
+	Dim rsOrders As ResultSet = Main.SQLProducts.ExecQuery2(sql, GetHistoryArgs(True))
+
+	RefreshHistoryPaginationBar
+
+	If rsOrders.RowCount = 0 Then
+		rsOrders.Close
+
+		Dim pnlEmpty As Panel
+		pnlEmpty.Initialize("")
+		pnlEmpty.Color = Colors.Transparent
+
+		Dim lblEmpty As Label
+		lblEmpty.Initialize("")
+		lblEmpty.Text = "No synced orders yet."
+		lblEmpty.TextSize = 16
+		lblEmpty.TextColor = Colors.Gray
+		lblEmpty.Gravity = Gravity.CENTER
+		pnlEmpty.AddView(lblEmpty, 0, 0, clvContentHistory.AsView.Width, 200dip)
+
+		clvContentHistory.Add(pnlEmpty, 200dip)
+		Return
+	End If
+
+	Do While rsOrders.NextRow
+		Dim orderId As Int = rsOrders.GetInt("order_id")
+		Dim totalAmount As Double = rsOrders.GetDouble("total_amount")
+		Dim syncStatus As String = rsOrders.GetString("sync_status")
+		Dim displayStatus As String = GetOrderSyncStatusLabel(syncStatus)
+
+		Dim receiptNumber As String = ""
+		If HasColumn("orders", "transaction_number") Then
+			receiptNumber = rsOrders.GetString("transaction_number")
+			If receiptNumber = Null Then receiptNumber = ""
+		End If
+
+		Dim customerName As String = ""
+		If HasColumn("orders", "customer_name") Then
+			customerName = rsOrders.GetString("customer_name")
+			If customerName = Null Then customerName = ""
+		End If
+
+		Dim card As Panel
+		card.Initialize("")
+		card.Color = Colors.White
+
+		Dim rowWidth As Int = clvContentHistory.AsView.Width
+		If rowWidth <= 0 Then rowWidth = 100%x
+		card.SetLayout(0, 0, rowWidth - 20dip, 110dip)
+
+		Dim lblTitle As Label
+		lblTitle.Initialize("")
+		lblTitle.Text = "Order #" & orderId
+		lblTitle.TextSize = 16
+		lblTitle.TextColor = Colors.Black
+		lblTitle.Typeface = Typeface.DEFAULT_BOLD
+		card.AddView(lblTitle, 10dip, 8dip, card.Width * 0.6, 24dip)
+
+		Dim lblTransaction As Label
+		lblTransaction.Initialize("")
+		lblTransaction.Text = "Transaction: " & receiptNumber
+		lblTransaction.TextSize = 12
+		lblTransaction.TextColor = Colors.Gray
+		card.AddView(lblTransaction, 10dip, 34dip, card.Width * 0.8, 18dip)
+
+		Dim lblCustomer As Label
+		lblCustomer.Initialize("")
+		lblCustomer.Text = "Customer: " & customerName
+		lblCustomer.TextSize = 12
+		lblCustomer.TextColor = Colors.RGB(33, 150, 243)
+		card.AddView(lblCustomer, 10dip, 54dip, card.Width * 0.8, 18dip)
+
+		Dim lblAmount As Label
+		lblAmount.Initialize("")
+		lblAmount.Text = "Total Amount: ₱" & NumberFormat2(totalAmount, 1, 2, 2, False)
+		lblAmount.TextSize = 14
+		lblAmount.TextColor = Colors.RGB(0, 122, 0)
+		card.AddView(lblAmount, 10dip, 76dip, card.Width * 0.8, 18dip)
+
+		Dim lblStatus As Label
+		lblStatus.Initialize("")
+		lblStatus.Text = displayStatus
+		lblStatus.TextColor = Colors.White
+		lblStatus.Color = GetOrderSyncStatusColor(syncStatus)
+		lblStatus.Gravity = Gravity.CENTER
+		card.AddView(lblStatus, card.Width - 90dip, 8dip, 74dip, 24dip)
+
+		clvContentHistory.Add(card, orderId)
+	Loop
+
+	rsOrders.Close
+End Sub
+
+Private Sub SetupHistoryPagination
+	If clvContentHistory.IsInitialized = False Then Return
+	If pnlContentHistoryPagination.IsInitialized = False Then Return
+
+	pnlContentHistoryPagination.RemoveAllViews
+	pnlContentHistoryPagination.Visible = True
+
+	Dim barHeight As Int = pnlContentHistoryPagination.Height
+	If barHeight <= 0 Then barHeight = 48dip
+
+	bttnHistoryPrev.Initialize("bttnHistoryPrev")
+	bttnHistoryPrev.Text = "Prev"
+	bttnHistoryPrev.Enabled = False
+	pnlContentHistoryPagination.AddView(bttnHistoryPrev, 8dip, 6dip, 64dip, barHeight - 12dip)
+
+	lblHistoryPage.Initialize("")
+	lblHistoryPage.Text = "1 / 1"
+	lblHistoryPage.TextColor = Colors.Gray
+	lblHistoryPage.TextSize = 14
+	lblHistoryPage.Gravity = Gravity.CENTER
+	pnlContentHistoryPagination.AddView(lblHistoryPage, 76dip, 6dip, pnlContentHistoryPagination.Width - 152dip, barHeight - 12dip)
+
+	bttnHistoryNext.Initialize("bttnHistoryNext")
+	bttnHistoryNext.Text = "Next"
+	bttnHistoryNext.Enabled = False
+	pnlContentHistoryPagination.AddView(bttnHistoryNext, pnlContentHistoryPagination.Width - 72dip, 6dip, 64dip, barHeight - 12dip)
+
+	Dim historyList As View = clvContentHistory.AsView
+	historyList.SetLayout(historyList.Left, historyList.Top, historyList.Width, pnlContentHistory.Height - barHeight - historyList.Top)
+End Sub
+
+Private Sub RefreshHistoryPaginationBar
+	If lblHistoryPage.IsInitialized = False Then Return
+
+	If totalHistoryPages < 1 Then totalHistoryPages = 1
+	If currentHistoryPage < 1 Then currentHistoryPage = 1
+	If currentHistoryPage > totalHistoryPages Then currentHistoryPage = totalHistoryPages
+
+	lblHistoryPage.Text = currentHistoryPage & " / " & totalHistoryPages
+	bttnHistoryPrev.Enabled = currentHistoryPage > 1
+	bttnHistoryNext.Enabled = currentHistoryPage < totalHistoryPages
+End Sub
+
+Private Sub GetHistoryCount As Int
+	Dim rs As ResultSet = Main.SQLProducts.ExecQuery2( _
+		"SELECT COUNT(*) AS total FROM orders WHERE vendor_id = ? AND user_id = ? AND IFNULL(sync_status, '') = 'Synced'", _
+		Array As String(Main.VENDOR_ID, Main.LoggedInUserID))
+	Dim total As Int = 0
+	If rs.NextRow Then total = rs.GetInt("total")
+	rs.Close
+	Return total
+End Sub
+
+Private Sub GetHistoryArgs(includePaging As Boolean) As String()
+	If includePaging = False Then
+		Return Array As String(Main.VENDOR_ID, Main.LoggedInUserID)
+	Else
+		Return Array As String(Main.VENDOR_ID, Main.LoggedInUserID, HISTORY_PAGE_SIZE, (currentHistoryPage - 1) * HISTORY_PAGE_SIZE)
+	End If
+End Sub
+
+Private Sub bttnHistoryPrev_Click
+	If currentHistoryPage <= 1 Then Return
+	currentHistoryPage = currentHistoryPage - 1
+	LoadHistoryIntoCustomListView
+End Sub
+
+Private Sub bttnHistoryNext_Click
+	If currentHistoryPage >= totalHistoryPages Then Return
+	currentHistoryPage = currentHistoryPage + 1
+	LoadHistoryIntoCustomListView
+End Sub
+
+Private Sub GetOrderSyncStatusLabel(syncStatus As String) As String
+	If syncStatus = "Holding" Or syncStatus = "" Then
+		Return "Holding"
+	Else If syncStatus = "Synced" Then
+		Return "Synced"
+	Else
+		Return syncStatus.ToUpperCase
+	End If
+End Sub
+
+Private Sub GetOrderSyncStatusColor(syncStatus As String) As Int
+	If syncStatus = "Synced" Then
+		Return Colors.RGB(0, 150, 0)
+	Else
+		Return Colors.Gray
+	End If
+End Sub
+
 Private Sub SyncNextPendingOrder
 	If Main.SQLProducts.IsInitialized = False Then
 		ToastMessageShow("Local database is not ready.", True)
@@ -714,6 +1096,7 @@ Private Sub SyncNextPendingOrder
 				Main.SQLProducts.ExecNonQuery2("UPDATE orders SET sync_status = 'Synced', synced_at = ? WHERE order_id = ?", Array As Object(DateTime.Now, localOrderID))
 				syncOrdersCompletedCount = syncOrdersCompletedCount + 1
 				LoadOrdersIntoList
+				LoadHistoryIntoCustomListView
 				UpdateDashboardStatusLabels
 				jobSync.Release
 				currentSyncJob = Null
@@ -977,8 +1360,7 @@ Private Sub UpdateDashboardStatusLabels
 	End If
 
 	' pending order count is shown in history summary labels (no toast)
-	' Refresh history summary labels as well
-	UpdateHistorySummary
+	UpdateDashboardSummaryLabels
 End Sub
 
 Private Sub FormatTimeAgo(syncTimestamp As Long) As String
@@ -996,7 +1378,7 @@ Private Sub FormatTimeAgo(syncTimestamp As Long) As String
 End Sub
 
 
-Private Sub UpdateHistorySummary
+Private Sub UpdateDashboardSummaryLabels
 	Dim todayStart As Long = DateTime.DateParse(DateTime.Date(DateTime.Now))
 	Dim todayEnd As Long = todayStart + DateTime.TicksPerDay
 
@@ -1023,10 +1405,29 @@ Private Sub UpdateHistorySummary
 		lblPendingSync.Text = "Pending Sync: " & rs.GetInt("pending_count")
 	End If
 	rs.Close
+
+	Dim rsSummary As ResultSet
+	Try
+		rsSummary = Main.SQLProducts.ExecQuery2( _
+			"SELECT COUNT(*) AS total_orders, IFNULL(SUM(total_amount), 0) AS total_sales, IFNULL(SUM(item_count), 0) AS total_items " & _
+			"FROM orders " & _
+			"WHERE vendor_id = ? AND user_id = ? AND IFNULL(sync_status, '') = 'Synced'", _
+			Array As String(Main.VENDOR_ID, Main.LoggedInUserID))
+
+		If rsSummary.NextRow Then
+			If lblHistoryTotalOrderSync.IsInitialized Then lblHistoryTotalOrderSync.Text = "Total Orders Synced: " & rsSummary.GetInt("total_orders")
+			If lblHistoryTotalItemsSynced.IsInitialized Then lblHistoryTotalItemsSynced.Text = "Total Items Synced: " & rsSummary.GetInt("total_items")
+			If lblHistoryTotalAmountSynced.IsInitialized Then lblHistoryTotalAmountSynced.Text = "Total Amount Synced: ₱" & NumberFormat2(rsSummary.GetDouble("total_sales"), 1, 2, 2, False)
+		End If
+		If rsSummary.IsInitialized Then rsSummary.Close
+	Catch
+		If rsSummary.IsInitialized Then rsSummary.Close
+	End Try
 End Sub
 
 'search bar
 Private Sub etContentSearchOrder_TextChanged (Old As String, New As String)
+	currentOrdersPage = 1
 	LoadOrdersIntoList
 End Sub
 
